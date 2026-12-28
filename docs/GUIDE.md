@@ -271,38 +271,30 @@ A: Yes, use `number.*_rcth` and `number.*_rpth` to fine-tune.
 **Q: Does it need internet?**
 A: Only for weather data (wind/temperature forecasts). Works fine with local-only weather.
 
-## 🎨 Custom Lovelace Card
+## 🎨 Dashboard Card (optional)
 
-SmartHRT includes a ready-to-use custom card (`smarthrt-card.js`) to display the heating state on your dashboard.
+SmartHRT predicts when to start the heating; it works without any card. The dashboard card is a separate project: **[SmartHRT Card 2](https://github.com/ebozonne/smartHRT-card2)**, an integration available through HACS.
+
+It shows the temperature, setpoint, state and next event of each room. It can also create the automation that drives the heaters, and make the target hour follow a phone alarm.
 
 ### Installation
 
-1. Copy `smarthrt-card.js` from the repository root to your `/config/www/` folder
-2. In Home Assistant, go to **Settings** ⚙️ → **Dashboards** → **⁝** (top right) → **Resources**
-3. Click **Add Resource** and fill in:
-   - **URL**: `/local/smarthrt-card.js`
-   - **Type**: JavaScript Module
-4. Click **Create**, then reload the page
+1. Install and configure SmartHRT first (one instance per room).
+2. [Open SmartHRT Card 2 in HACS](https://my.home-assistant.io/redirect/hacs_repository/?owner=ebozonne&repository=smartHRT-card2&category=integration) and download it, then restart Home Assistant.
+3. Go to **Settings → Devices & services → Add integration → SmartHRT Card**.
+4. On your dashboard: **Add card → SmartHRT Card**, then pick the room.
 
-### Usage
+There is no Lovelace resource to declare.
 
-Add the card to any dashboard:
+### Coming from the old `smarthrt-card.js` file
 
-```yaml
-type: custom:smarthrt-card
-prefix: salon # required — your SmartHRT instance name (e.g. chambre, salon)
-name: Salon # optional — display name
-min_temp: 13 # optional — gauge minimum (default: 13)
-max_temp: 26 # optional — gauge maximum (default: 26)
-````
+Earlier versions of this repository shipped a `smarthrt-card.js` file to copy into `/config/www/`. It has been removed and is no longer maintained. To switch:
 
-The card displays:
+1. Install SmartHRT Card 2 (steps above).
+2. Go to **Settings → Dashboards → ⋮ → Resources** and delete `/local/smarthrt-card.js`. Otherwise the old card may still be loaded instead of the new one.
+3. Delete `/config/www/smarthrt-card.js`, then reload the page.
 
-- Current interior temperature with color scale
-- Target setpoint
-- Current machine state (INIT / ON / LAG / MONITORING / BOOST)
-- Time remaining before heating starts
-- Relay and target times
+Your dashboards need no change: the card type is still `custom:smarthrt-card`, with the same `prefix`, `name`, `min_temp` and `max_temp` options.
 
 ---
 
