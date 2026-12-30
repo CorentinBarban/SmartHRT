@@ -47,11 +47,11 @@ Evening (23:00)          Night              Morning           Wake-up (06:00)
 | State               | Triggered By                      | Action                         | Transitions To         |
 | ------------------- | --------------------------------- | ------------------------------ | ---------------------- |
 | **INITIALIZING**    | Integration (re)start             | Restore persisted state        | Any (restoration)      |
-| **HEATING_ON**      | Heating active                    | Monitor heating effect         | DETECTING_LAG          |
+| **HEATING_ON**      | Heating active                    | Monitor heating effect         | DETECTING_LAG, or RECOVERY if needed before the stop hour |
 | **DETECTING_LAG**   | Heating stops                     | Detect thermal response delay  | MONITORING             |
 | **MONITORING**      | Lag detected                      | Wait for calculated start time | RECOVERY or HEATING_ON |
 | **RECOVERY**        | Heating starts at calculated time | Measure heating rate (RPth)    | HEATING_PROCESS        |
-| **HEATING_PROCESS** | Recovery confirmed                | Finalize learning, reset       | HEATING_ON             |
+| **HEATING_PROCESS** | Recovery confirmed                | Finalize learning, reset       | HEATING_ON, or DETECTING_LAG at the stop hour |
 
 ## Thermal Model
 

@@ -52,7 +52,10 @@ VALID_TRANSITIONS: dict[SmartHRTState, set[SmartHRTState]] = {
         SmartHRTState.RECOVERY,
         SmartHRTState.HEATING_PROCESS,
     },
-    SmartHRTState.HEATING_ON: {SmartHRTState.DETECTING_LAG},
+    SmartHRTState.HEATING_ON: {
+        SmartHRTState.DETECTING_LAG,
+        SmartHRTState.RECOVERY,  # Relance nécessaire avant la coupure
+    },
     SmartHRTState.DETECTING_LAG: {
         SmartHRTState.MONITORING,
         SmartHRTState.HEATING_ON,  # Heure cible atteinte sans baisse détectée
@@ -62,7 +65,10 @@ VALID_TRANSITIONS: dict[SmartHRTState, set[SmartHRTState]] = {
         SmartHRTState.HEATING_ON,  # Cas "pas de relance nécessaire"
     },
     SmartHRTState.RECOVERY: {SmartHRTState.HEATING_PROCESS},
-    SmartHRTState.HEATING_PROCESS: {SmartHRTState.HEATING_ON},
+    SmartHRTState.HEATING_PROCESS: {
+        SmartHRTState.HEATING_ON,
+        SmartHRTState.DETECTING_LAG,  # Coupure atteinte pendant la relance
+    },
 }
 
 # Mapping déclaratif transition -> actions
@@ -81,6 +87,12 @@ TRANSITION_ACTIONS: dict[tuple[SmartHRTState, SmartHRTState], list[Action]] = {
     (SmartHRTState.INITIALIZING, SmartHRTState.HEATING_PROCESS): [],
     # HEATING_ON → DETECTING_LAG: démarrage du cycle, pas d'action
     (SmartHRTState.HEATING_ON, SmartHRTState.DETECTING_LAG): [],
+    # HEATING_ON → RECOVERY: relance avant la coupure. Pas de CALCULATE_RCTH :
+    # le refroidissement n'a pas été mesuré.
+    (SmartHRTState.HEATING_ON, SmartHRTState.RECOVERY): [
+        Action.CANCEL_RECOVERY_TIMER,
+        Action.SAVE_DATA,
+    ],
     # DETECTING_LAG → MONITORING: Planifier la mise à jour recovery
     (SmartHRTState.DETECTING_LAG, SmartHRTState.MONITORING): [
         Action.SCHEDULE_RECOVERY_UPDATE,
@@ -106,6 +118,8 @@ TRANSITION_ACTIONS: dict[tuple[SmartHRTState, SmartHRTState], list[Action]] = {
     ],
     # RECOVERY → HEATING_PROCESS: Transition naturelle
     (SmartHRTState.RECOVERY, SmartHRTState.HEATING_PROCESS): [],
+    # HEATING_PROCESS → DETECTING_LAG: coupure pendant la relance, nouveau cycle
+    (SmartHRTState.HEATING_PROCESS, SmartHRTState.DETECTING_LAG): [],
     # HEATING_PROCESS → HEATING_ON: Fin du cycle, calcul RPth
     (SmartHRTState.HEATING_PROCESS, SmartHRTState.HEATING_ON): [
         Action.SNAPSHOT_RECOVERY_END,
