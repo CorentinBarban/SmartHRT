@@ -624,6 +624,19 @@ class ThermalSolver:
         ) / 3600
         avg_text = (text_recovery_start + text_recovery_calc) / 2
 
+        # Sans refroidissement (soleil, apports, capteur stable), la formule donne
+        # un RCth négatif ou infini : la mesure n'apprend rien.
+        if not avg_text < temp_recovery_start < temp_recovery_calc:
+            self._logger.info(
+                "%s [TC-CALIB-RCTH] Pas de refroidissement mesurable "
+                "(tint %.2f → %.2f°C, text=%.2f°C), RCth inchangé",
+                self._log_prefix,
+                temp_recovery_calc,
+                temp_recovery_start,
+                avg_text,
+            )
+            return None
+
         try:
             rcth = min(
                 self.config.coef_max,

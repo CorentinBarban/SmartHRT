@@ -921,13 +921,16 @@ class SmartHRTCoordinator(DataUpdateCoordinator[SmartHRTData]):
             self.data.rcth_learning_disabled = True
             self._on_temperature_decrease_detected()
 
-            # Après le recalcul, vérifier si on doit démarrer immédiatement
+            # Après le recalcul, vérifier si on doit démarrer immédiatement (ADR-056, cas A).
+            # Le solveur borne le départ à now + 10 min au plus tôt : une heure
+            # à cette borne signifie que la relance est déjà nécessaire.
             if (
-                self.data.recovery_start_hour is not None
-                and now >= self.data.recovery_start_hour
+                self.data.recovery_duration_hours >= MIN_DURATION_THRESHOLD_HOURS
+                and self.data.recovery_start_hour is not None
+                and self.data.recovery_start_hour <= now + timedelta(minutes=11)
             ):
                 _LOGGER.info(
-                    "%s Relance IMMÉDIATE (now >= recovery_start_hour recalculé)",
+                    "%s Relance IMMÉDIATE (départ recalculé au plus tôt)",
                     self._log_prefix(),
                 )
                 self.on_recovery_start()
@@ -958,7 +961,10 @@ class SmartHRTCoordinator(DataUpdateCoordinator[SmartHRTData]):
             if self.data.rp_calc_mode:
                 # Cas normal: en RECOVERY ou HEATING_PROCESS → fin de relance
                 self.on_recovery_end()
-            elif self.data.current_state == SmartHRTState.MONITORING:
+            elif self.data.current_state in (
+                SmartHRTState.MONITORING,
+                SmartHRTState.DETECTING_LAG,
+            ):
                 _LOGGER.info(
                     "%s Pas de relance nécessaire (temp >= cible), "
                     "transition directe vers HEATING_ON",
@@ -1444,8 +1450,10 @@ class SmartHRTCoordinator(DataUpdateCoordinator[SmartHRTData]):
             time_recovery_start=self.data.time_recovery_start,
         )
 
-        if result is not None:
-            self.data.rcth_calculated = result
+        if result is None:
+            # Aucune mesure : ne pas réapprendre l'ancienne valeur
+            return
+        self.data.rcth_calculated = result
 
         if self.data.recovery_adaptive_mode:
             self._update_coefficients("rcth")
@@ -1489,8 +1497,9 @@ class SmartHRTCoordinator(DataUpdateCoordinator[SmartHRTData]):
             rcth_interpolated=rcth_interpol,
         )
 
-        if result is not None:
-            self.data.rpth_calculated = result
+        if result is None:
+            return
+        self.data.rpth_calculated = result
 
         if self.data.recovery_adaptive_mode:
             self._update_coefficients("rpth")
@@ -1577,6 +1586,13 @@ class SmartHRTCoordinator(DataUpdateCoordinator[SmartHRTData]):
         _LOGGER.debug("%s Transition vers état MONITORING", self._log_prefix())
 
         self.calculate_recovery_time()
+
+        # Le trigger suit toujours l'heure recalculée : après une sortie de secours,
+        # celui de la coupure est déjà consommé (ADR-056, cas B).
+        if self.data.recovery_duration_hours < MIN_DURATION_THRESHOLD_HOURS:
+            self._timer_manager.cancel(TimerKey.RECOVERY_START)
+        elif self.data.recovery_start_hour and self.data.recovery_start_hour > now:
+            self._schedule_recovery_start(self.data.recovery_start_hour)
 
         update_time = self.calculate_recovery_update_time()
         if update_time:
@@ -1715,8 +1731,12 @@ class SmartHRTCoordinator(DataUpdateCoordinator[SmartHRTData]):
                         self._schedule_recovery_start(self.data.recovery_start_hour)
 
         elif state == SmartHRTState.DETECTING_LAG:
-            # La surveillance de température reprend automatiquement ; seul TARGET_HOUR est à reprogrammer
+            # La surveillance de température reprend automatiquement
             self._reschedule_target_hour()
+            # Heure de relance passée pendant l'arrêt : sortie de secours (ADR-056)
+            # dans 2 min, le temps que les capteurs soient de nouveau disponibles
+            if self.data.recovery_start_hour and self.data.recovery_start_hour <= now:
+                self._schedule_recovery_start(now + timedelta(minutes=2))
 
         elif state in (SmartHRTState.RECOVERY, SmartHRTState.HEATING_PROCESS):
             if not self.data.target_hour:
@@ -1869,6 +1889,10 @@ class SmartHRTCoordinator(DataUpdateCoordinator[SmartHRTData]):
             "temp_recovery_start": self.data.interior_temp or 17.0,
             "text_recovery_start": self.data.exterior_temp or 0.0,
         }
+        # Départ avant l'heure prévue (sortie de secours, service) : l'heure réelle
+        # fait foi, sinon un redémarrage de HA jugerait la relance incohérente.
+        if self.data.recovery_start_hour and self.data.recovery_start_hour > now:
+            updates["recovery_start_hour"] = now
         actions = self._apply_state_transition_with_actions(
             SmartHRTState.RECOVERY,
             updates=updates,
@@ -1877,9 +1901,10 @@ class SmartHRTCoordinator(DataUpdateCoordinator[SmartHRTData]):
         if actions is None:
             self.data.update(**updates)
             self.force_state(SmartHRTState.RECOVERY)
+            # Pas de CALCULATE_RCTH : sans phase MONITORING, le refroidissement
+            # n'a pas été mesuré (snapshots d'un cycle précédent).
             actions = [
                 Action.CANCEL_RECOVERY_TIMER,
-                Action.CALCULATE_RCTH,
                 Action.SAVE_DATA,
             ]
         _LOGGER.debug("%s Transition vers état RECOVERY", self._log_prefix())
