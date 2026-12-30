@@ -76,32 +76,11 @@ SmartHRT automatically creates **Sensors**, **Numbers**, **Switches** and **Time
 
 ---
 
-## 🎨 Custom Lovelace Card
+## 🎨 Dashboard Card (optional)
 
-SmartHRT includes `smarthrt-card.js`, a custom card to visualize the heating state.
+The dashboard card is a separate project: **[SmartHRT Card 2](https://github.com/ebozonne/smartHRT-card2)**, available through HACS. SmartHRT works without it.
 
-### Installation
-
-1. Copy `smarthrt-card.js` to your `/config/www/` folder
-2. In Home Assistant go to **Settings** ⚙️ → **Dashboards** → **⁝** (top right) → **Resources**
-3. Click **Add Resource** and enter:
-   - **URL**: `/local/smarthrt-card.js`
-   - **Type**: JavaScript Module
-4. Click **Create**
-
-### Usage
-
-Add the card to your dashboard with:
-
-```yaml
-type: custom:smarthrt-card
-prefix: salon # required — your SmartHRT instance name
-name: Salon # optional — display name
-min_temp: 13 # optional — gauge minimum (default: 13)
-max_temp: 26 # optional — gauge maximum (default: 26)
-```
-
-The card displays current temperature, setpoint, machine state, and relay time.
+→ **[Installation, and switching from the old `smarthrt-card.js` file](docs/GUIDE.md#-dashboard-card-optional)**
 
 ---
 
@@ -129,7 +108,8 @@ service: smarthrt.stop_heating
 
 ## Requirements
 
-- For dashboard interface:
+- For the dashboard card: [SmartHRT Card 2](https://github.com/ebozonne/smartHRT-card2) (simplest option, nothing else to install)
+- Only for the example `dashboard.yaml`:
   - [HACS](https://www.home-assistant.io/blog/2024/08/21/hacs-the-best-way-to-share-community-made-projects/#how-to-install)
   - [Bubble-Card](https://github.com/Clooos/Bubble-Card)
   - [Mini-Graph-Card](https://github.com/kalkih/mini-graph-card)
