@@ -14,10 +14,6 @@ class ThermalConfig:
     wind_low_kmh: float = 10.0  # Vent faible
     wind_high_kmh: float = 60.0  # Vent fort
 
-    # Paramètres de convergence pour le calcul de recovery time
-    max_iterations: int = 50  # Maximum d'itérations
-    convergence_threshold: float = 0.01  # Seuil de convergence en heures (~36s)
-
     # Valeurs par défaut des coefficients
     default_rcth: float = 50.0
     default_rpth: float = 50.0

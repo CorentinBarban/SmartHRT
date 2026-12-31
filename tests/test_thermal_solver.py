@@ -5,6 +5,7 @@ sans aucune dépendance à Home Assistant, avec des données synthétiques.
 """
 
 import pytest
+import math
 from datetime import datetime, time as dt_time, timedelta
 
 from custom_components.SmartHRT.core.thermal import ThermalSolver
@@ -357,103 +358,65 @@ class TestCustomConfig:
         )
         assert result == pytest.approx(75.0)
 
-    def test_custom_iteration_count(self):
-        """Configuration avec nombre d'itérations personnalisé."""
-        config = ThermalConfig(max_iterations=5)
-        solver = ThermalSolver(config)
 
-        # Le calcul doit fonctionner avec moins d'itérations
-        state = ThermalState(
-            interior_temp=17.0,
-            tsp=19.0,
-            target_hour=dt_time(6, 0, 0),
-            temperature_forecast_avg=5.0,
+class TestExactRecovery:
+    """La durée calculée mène exactement à la consigne à l'heure cible."""
+
+    KW = {"text": 1.0, "tsp": 21.0, "rcth": 57.4, "rpth": 28.6}
+
+    @staticmethod
+    def _at_target(hours, tint, remaining, text, tsp, rcth, rpth):
+        start = text + (tint - text) * math.exp(-(remaining - hours) / rcth)
+        limit = text + rpth
+        return limit + (start - limit) * math.exp(-hours / rcth)
+
+    @pytest.mark.parametrize("remaining", [6.0, 7.67, 11.0])
+    @pytest.mark.parametrize("tint", [20.6, 20.9, 21.0, 21.1, 22.0])
+    @pytest.mark.parametrize("text", [-3.0, 0.0, 1.0, 9.0])
+    def test_reaches_the_setpoint(self, tint, text, remaining):
+        """Peu de marge de puissance (l'itération oscillait), et pièce à la consigne ou au-dessus."""
+        kw = {**self.KW, "text": text}
+        hours = ThermalSolver.recovery_hours(
+            tint=tint, time_remaining=remaining, max_duration=remaining, **kw
         )
-        coeffs = ThermalCoefficients()
+        end = self._at_target(hours, tint, remaining, **kw)
+        if 0 < hours < remaining:
+            assert end == pytest.approx(21.0, abs=1e-9)
+        elif hours == 0:
+            assert end >= 21.0
+        else:
+            assert end <= 21.0
+
+    def test_known_case(self):
+        """Cuisine, 20,9 °C, 1 °C dehors, 7 h 40 restantes : l'itération donnait 7 h 30."""
+        hours = ThermalSolver.recovery_hours(
+            tint=20.9, time_remaining=7.67, max_duration=7.5, **self.KW
+        )
+        assert hours == pytest.approx(5.45, abs=0.05)
+
+    def test_out_of_reach_starts_as_early_as_possible(self):
+        hours = ThermalSolver.recovery_hours(
+            tint=18, text=5, tsp=20, rcth=30, rpth=10, time_remaining=7, max_duration=6.8
+        )  # fmt: skip
+        assert hours == 6.8
+
+    def test_zero_degree_forecast_is_a_real_temperature(self):
+        """0 °C prévu et mesuré ne compte pas comme une donnée absente."""
         now = datetime(2026, 2, 5, 23, 0, 0)
-
-        result = solver.calculate_recovery_duration(state, coeffs, now)
-        assert result.duration_hours > 0
-
-
-class TestConvergence:
-    """Tests pour la convergence adaptative."""
-
-    @pytest.fixture
-    def solver(self):
-        return ThermalSolver()
-
-    @pytest.fixture
-    def base_state(self):
-        return ThermalState(
-            interior_temp=17.0,
-            exterior_temp=5.0,
-            tsp=19.0,
-            target_hour=dt_time(6, 0, 0),
-            temperature_forecast_avg=3.0,
-            wind_speed_forecast_avg_kmh=20.0,
-        )
-
-    @pytest.fixture
-    def base_coefficients(self):
-        return ThermalCoefficients(
-            rcth=50.0,
-            rpth=50.0,
-            rcth_lw=50.0,
-            rcth_hw=40.0,
-            rpth_lw=50.0,
-            rpth_hw=40.0,
-        )
-
-    def test_convergence_threshold_respected(
-        self, solver, base_state, base_coefficients
-    ):
-        """Le calcul converge avec le seuil configuré."""
-        now = datetime(2026, 2, 5, 23, 0, 0)
-        result = solver.calculate_recovery_duration(base_state, base_coefficients, now)
-
-        # Le résultat doit être valide
-        assert result.duration_hours >= 0
-        assert result.recovery_start_hour is not None
-
-    def test_fast_convergence_with_tight_threshold(self):
-        """Convergence rapide avec un seuil strict."""
-        config = ThermalConfig(
-            max_iterations=50,
-            convergence_threshold=0.001,  # Seuil très strict (~3.6s)
-        )
-        solver = ThermalSolver(config)
-
-        state = ThermalState(
-            interior_temp=17.0,
-            tsp=19.0,
-            target_hour=dt_time(6, 0, 0),
-            temperature_forecast_avg=5.0,
-            wind_speed_forecast_avg_kmh=20.0,
-        )
-        coeffs = ThermalCoefficients()
-        now = datetime(2026, 2, 5, 23, 0, 0)
-
-        result = solver.calculate_recovery_duration(state, coeffs, now)
-        assert result.duration_hours > 0
-
-    def test_max_iterations_prevents_infinite_loop(self):
-        """Le max_iterations empêche les boucles infinies."""
-        config = ThermalConfig(
-            max_iterations=3,  # Très peu d'itérations
-            convergence_threshold=0.0001,  # Seuil quasi impossible
-        )
-        solver = ThermalSolver(config)
-
-        state = ThermalState(
-            interior_temp=17.0,
-            tsp=19.0,
-            target_hour=dt_time(6, 0, 0),
-            temperature_forecast_avg=5.0,
-        )
-        coeffs = ThermalCoefficients()
-        now = datetime(2026, 2, 5, 23, 0, 0)
-
-        # Ne doit pas boucler indéfiniment
-        result = solver.calculate_recovery_duration(state, coeffs, now)
-        assert result.duration_hours >= 0
+        hours = [
+            ThermalSolver()
+            .calculate_recovery_duration(
+                ThermalState(
+                    interior_temp=19.5,
+                    exterior_temp=text,
+                    temperature_forecast_avg=text,
+                    tsp=20.0,
+                    target_hour=dt_time(7, 0),
+                ),
+                ThermalCoefficients(),
+                now,
+            )
+            .duration_hours
+            for text in (0.0, 0.01)
+        ]
+        assert hours[0] == pytest.approx(hours[1], abs=0.01)

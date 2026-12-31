@@ -74,12 +74,25 @@ $$T(t) = T_{outside} + (T_{initial} - T_{outside}) \cdot e^{-t/RC_{th}}$$
 Measures how fast heating warms your room.
 
 **Heating formula:**
-$$T(t) = T_{target} - (T_{target} - T_{initial}) \cdot e^{-t/RP_{th}}$$
+$$T(t) = T_{outside} + RP_{th} - (T_{outside} + RP_{th} - T_{initial}) \cdot e^{-t/RC_{th}}$$
+
+RPth is in °C: with the heating always on, the room would settle at $T_{outside} + RP_{th}$.
 
 **Interpretation:**
 
 - High RPth = fast heating (powerful system)
 - Low RPth = slow heating (weak system)
+
+### Recovery Duration
+
+The room cools down, then heats up, with the same time constant. The duration $d$ that reaches the setpoint exactly at the target hour, $D$ hours from now, has an exact solution:
+
+$$\Delta T_{missing} = T_{setpoint} - T_{outside} - (T_{now} - T_{outside}) \cdot e^{-D/RC_{th}}$$
+
+$$d = -RC_{th} \cdot \ln\left(1 - \frac{\Delta T_{missing}}{RP_{th}}\right)$$
+
+- $\Delta T_{missing} \le 0$: the room stays warm enough, no recovery
+- $\Delta T_{missing} \ge RP_{th}$: the setpoint is out of reach, start as early as possible
 
 ## Wind Adaptation
 

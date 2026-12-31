@@ -1,6 +1,6 @@
 id: 022
 title: "Calcul itératif pour l'anticipation thermique"
-status: "Accepté"
+status: "Remplacé par ADR-057"
 date: "2026-02-03"
 type: "Fonctionnel"
 context: |
