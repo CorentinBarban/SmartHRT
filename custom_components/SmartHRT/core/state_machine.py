@@ -53,7 +53,10 @@ VALID_TRANSITIONS: dict[SmartHRTState, set[SmartHRTState]] = {
         SmartHRTState.HEATING_PROCESS,
     },
     SmartHRTState.HEATING_ON: {SmartHRTState.DETECTING_LAG},
-    SmartHRTState.DETECTING_LAG: {SmartHRTState.MONITORING},
+    SmartHRTState.DETECTING_LAG: {
+        SmartHRTState.MONITORING,
+        SmartHRTState.HEATING_ON,  # Heure cible atteinte sans baisse détectée
+    },
     SmartHRTState.MONITORING: {
         SmartHRTState.RECOVERY,
         SmartHRTState.HEATING_ON,  # Cas "pas de relance nécessaire"
@@ -93,6 +96,11 @@ TRANSITION_ACTIONS: dict[tuple[SmartHRTState, SmartHRTState], list[Action]] = {
     # MONITORING → HEATING_ON: Cas "pas de relance nécessaire"
     # La température n'est jamais descendue sous la cible durant la nuit
     (SmartHRTState.MONITORING, SmartHRTState.HEATING_ON): [
+        Action.CANCEL_RECOVERY_TIMER,
+        Action.SAVE_DATA,
+    ],
+    # DETECTING_LAG → HEATING_ON: heure cible atteinte sans baisse détectée
+    (SmartHRTState.DETECTING_LAG, SmartHRTState.HEATING_ON): [
         Action.CANCEL_RECOVERY_TIMER,
         Action.SAVE_DATA,
     ],
