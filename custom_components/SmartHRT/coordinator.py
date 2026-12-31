@@ -762,8 +762,11 @@ class SmartHRTCoordinator(DataUpdateCoordinator[SmartHRTData]):
                 self._last_interior_temp = normalized_temp
                 self._last_interior_temp_timestamp = reading_time
 
+                first_reading = self.data.interior_temp is None
                 self.data.interior_temp = normalized_temp
                 self._check_temperature_thresholds()
+                if first_reading:
+                    self._on_interior_temp_back()
             except ValueError:
                 pass
 
@@ -1357,6 +1360,8 @@ class SmartHRTCoordinator(DataUpdateCoordinator[SmartHRTData]):
         Stocke aussi la durée estimée (utilisée pour le Snooze).
         """
         now = dt_util.now()
+        if self._keep_recovery_time(now):
+            return
         state = self._build_thermal_state()
         coeffs = self._build_thermal_coefficients()
 
@@ -1374,6 +1379,44 @@ class SmartHRTCoordinator(DataUpdateCoordinator[SmartHRTData]):
             self.data.recovery_start_hour,
             result.duration_hours,
         )
+
+    def _keep_recovery_time(self, now: datetime) -> bool:
+        """Sonde pas encore prête (redémarrage) : garde l'heure de relance connue.
+
+        Le calcul prendrait 17 °C par défaut et avancerait la relance. Il est refait
+        dès la première mesure (_on_interior_temp_back).
+        """
+        start = self.data.recovery_start_hour
+        if self.data.interior_temp is not None or start is None or start <= now:
+            return False
+        target_hour = self.data.target_hour or dt_time(6, 0)
+        target = start.replace(
+            hour=target_hour.hour, minute=target_hour.minute, second=0, microsecond=0
+        )
+        if target < start:
+            target += timedelta(days=1)
+        self.data.recovery_duration_hours = (target - start).total_seconds() / 3600
+        _LOGGER.info(
+            "%s Température intérieure indisponible, relance maintenue à %s",
+            self._log_prefix(),
+            start.strftime("%H:%M"),
+        )
+        return True
+
+    def _on_interior_temp_back(self) -> None:
+        """Première mesure de la sonde après un démarrage : recalcule la relance."""
+        if not self.data.smartheating_mode:
+            return
+        if self.data.current_state == SmartHRTState.MONITORING:
+            self._on_recovery_update_hour(None)
+        elif self.data.current_state in (
+            SmartHRTState.HEATING_ON,
+            SmartHRTState.DETECTING_LAG,
+        ):
+            self.calculate_recovery_time()
+            start = self.data.recovery_start_hour
+            if start is not None and start > dt_util.now():
+                self._schedule_recovery_start(start)
 
     def calculate_recovery_update_time(self) -> datetime | None:
         """Calcule l'heure de mise à jour de la relance via le ThermalSolver.
@@ -2277,11 +2320,11 @@ class SmartHRTCoordinator(DataUpdateCoordinator[SmartHRTData]):
 
     def set_rcth(self, value: float) -> None:
         """Définit le coefficient thermique RCth."""
-        self._update_and_recalculate("rcth", value)
+        self._update_and_recalculate("rcth", value, persist=True)
 
     def set_rpth(self, value: float) -> None:
         """Définit le coefficient thermique RPth."""
-        self._update_and_recalculate("rpth", value)
+        self._update_and_recalculate("rpth", value, persist=True)
 
     def set_relaxation_factor(self, value: float) -> None:
         """Définit le facteur de relaxation."""
@@ -2291,19 +2334,19 @@ class SmartHRTCoordinator(DataUpdateCoordinator[SmartHRTData]):
 
     def set_rcth_lw(self, value: float) -> None:
         """Définit RCth pour vent faible."""
-        self._update_and_recalculate("rcth_lw", value)
+        self._update_and_recalculate("rcth_lw", value, persist=True)
 
     def set_rcth_hw(self, value: float) -> None:
         """Définit RCth pour vent fort."""
-        self._update_and_recalculate("rcth_hw", value)
+        self._update_and_recalculate("rcth_hw", value, persist=True)
 
     def set_rpth_lw(self, value: float) -> None:
         """Définit RPth pour vent faible."""
-        self._update_and_recalculate("rpth_lw", value)
+        self._update_and_recalculate("rpth_lw", value, persist=True)
 
     def set_rpth_hw(self, value: float) -> None:
         """Définit RPth pour vent fort."""
-        self._update_and_recalculate("rpth_hw", value)
+        self._update_and_recalculate("rpth_hw", value, persist=True)
 
     # ─────────────────────────────────────────────────────────────────────────
     # Méthodes publiques pour les services
