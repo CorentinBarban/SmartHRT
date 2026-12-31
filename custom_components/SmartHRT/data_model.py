@@ -183,6 +183,12 @@ class SmartHRTData(BaseModel):
     recovery_duration_hours: float = Field(default=0.0, ge=0.0)
     # Désactive l'apprentissage RCth (sortie de secours de DETECTING_LAG)
     rcth_learning_disabled: bool = Field(default=False)
+    # Refroidissement en cours : plus basse température atteinte, et mesure terminée
+    # (la température est remontée ou s'est stabilisée)
+    cooling_low_time: DateTimeField = Field(default=None)
+    cooling_low_temp: float = Field(default=17.0)  # °C
+    cooling_low_text: float = Field(default=0.0)  # °C (extérieur)
+    cooling_measured: bool = Field(default=False)
 
     # ─────────────────────────────────────────────────────────────────────────
     # Données météorologiques (températures en °C)
@@ -280,6 +286,10 @@ class SmartHRTData(BaseModel):
         "time_recovery_calc",
         "temp_recovery_calc",
         "text_recovery_calc",
+        "cooling_low_time",
+        "cooling_low_temp",
+        "cooling_low_text",
+        "cooling_measured",
         # Triggers programmés
         "recovery_start_hour",
         # Prévisions météo (pour continuité après restart)

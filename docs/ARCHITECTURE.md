@@ -85,12 +85,12 @@ $$T(t) = T_{target} - (T_{target} - T_{initial}) \cdot e^{-t/RP_{th}}$$
 
 Both RCth and RPth vary with wind speed using **linear interpolation:**
 
-$$C(wind) = C_0 + (C_w - C_0) \cdot \frac{wind}{wind_{max}}$$
+$$C(u) = C_{low} + (C_{high} - C_{low}) \cdot \frac{u - 10}{60 - 10}$$
 
 Where:
 
-- $C_0$ = coefficient at zero wind
-- $C_w$ = coefficient at maximum wind
+- $u$ = average wind speed (km/h), limited to the 10–60 km/h range
+- $C_{low}$, $C_{high}$ = coefficients at 10 and 60 km/h
 - The system automatically learns both values
 
 **Effect:**
@@ -104,6 +104,8 @@ Where:
 
 After heating stops, monitor temperature drop to identify the thermal time constant.
 
+The RCth measurement ends when the recovery starts, or earlier if the room warms up by 0.2 °C or stops cooling for 3 hours (sun, internal gains). It then uses the lowest temperature reached.
+
 ### Phase 2: Calculate Recovery Time (Night)
 
 Use RCth and RPth to predict when to start heating.
@@ -114,11 +116,13 @@ During heating, measure actual heating speed to update RPth.
 
 ### Calibration Strategy
 
-Uses **exponential relaxation** for smooth learning:
+Uses **relaxation** for smooth learning:
 
-$$C_{new} = C_{old} + \alpha \cdot (C_{measured} - C_{old})$$
+$$C_{new} = \frac{C_{old} + r \cdot C_{measured}}{1 + r}$$
 
-Where $\alpha$ (learning rate) decays over time for stability.
+Where $r$ is the relaxation factor set by the user (default 2: two thirds of the correction is applied at each cycle). The correction is shared between $C_{low}$ and $C_{high}$ according to the wind of the cycle.
+
+$r$ is reduced for small temperature changes: no learning below 0.2 °C, full learning from 1 °C.
 
 ## Data Model
 
