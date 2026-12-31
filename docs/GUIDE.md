@@ -18,8 +18,8 @@ SmartHRT automatically calculates the optimal time to start your heating in the 
 
 ### Option 1: HACS (Recommended)
 
-1. Open **HACS** in Home Assistant
-2. Go to **Integrations** → **⋯** (menu) → **Custom repositories**
+1. Open **HACS** in Home Assistant (called **Marketplace** since Home Assistant 2026.11)
+2. Open the **⋮** menu → **Custom repositories**
 3. Add: `https://github.com/corentinBarban/SmartHRT`
 4. Select category: **Integration**
 5. Search for **SmartHRT** and click **Install**
@@ -40,7 +40,7 @@ SmartHRT automatically calculates the optimal time to start your heating in the 
 ## Configuration
 
 1. Go to **Settings** → **Devices & Services**
-2. Click **Create automation** (bottom right) or **+ Create Integration**
+2. Click **+ Add integration** (bottom right)
 3. Search for and select **SmartHRT**
 4. Fill in the configuration:
 
@@ -116,69 +116,33 @@ These sensors have `device_class: timestamp` and can be used as automation trigg
 | `sensor.*_target_hour`         | Target/wake-up time as datetime      |
 | `sensor.*_heating_stop_hour`   | Heating stop time as datetime        |
 
-> **Note:** The automation example below uses French entity IDs (`sensor.smarthrt_heure_de_relance`, etc.) as it was written for a French-language HA installation. In English HA the entity IDs follow the slugs in the table above.
+**Example automation** (replace `living_room` and `climate.living_room` with your own entities):
 
-**Example automation trigger:**
-description: Gère les cycles SmartHRT avec un horaire spécifique pour le week-end (10h-21h)
+```yaml
+alias: SmartHRT living room
 triggers:
+  - trigger: state
+    entity_id: sensor.living_room_machine_state
+    to: heating_process
+    id: start
+  - trigger: time
+    at: sensor.living_room_heating_stop_hour
+    id: stop
+actions:
+  - if:
+      - condition: trigger
+        id: start
+    then:
+      - action: climate.turn_on
+        target:
+          entity_id: climate.living_room
+    else:
+      - action: climate.turn_off
+        target:
+          entity_id: climate.living_room
+```
 
-- at: sensor.smarthrt_heure_de_relance
-  id: start_heating
-  trigger: time
-- at: sensor.smarthrt_heure_coupure_timestamp
-  id: fin_cycle
-  trigger: time
-  actions:
-- choose: - conditions: - condition: trigger
-  id: start_heating
-  sequence: - action: climate.turn_on
-  target:
-  entity_id: climate.<YOUR_ENTITY>
-  data: {} - conditions: - condition: trigger
-  id: fin_cycle
-  sequence: - delay:
-  seconds: 10 - if: - condition: time
-  before: "12:00:00"
-  then: - target:
-  entity_id: time.smarthrt_heure_cible
-  data:
-  time: "{{ soir_cible }}"
-  action: time.set_value - target:
-  entity_id: time.smarthrt_heure_coupure_chauffage
-  data:
-  time: "{{ soir_fin }}"
-  action: time.set_value
-  else: - if: - condition: template
-  value_template: "{{ (now() + timedelta(days=1)).weekday() in [5, 6] }}"
-  then: - target:
-  entity_id: time.smarthrt_heure_cible
-  data:
-  time: "{{ matin_cible_we }}"
-  action: time.set_value - target:
-  entity_id: time.smarthrt_heure_coupure_chauffage
-  data:
-  time: "{{ soir_fin }}"
-  action: time.set_value
-  else: - target:
-  entity_id: time.smarthrt_heure_cible
-  data:
-  time: "{{ matin_cible }}"
-  action: time.set_value - target:
-  entity_id: time.smarthrt_heure_coupure_chauffage
-  data:
-  time: "{{ matin_fin }}"
-  action: time.set_value - action: climate.turn_off
-  target:
-  entity_id: climate.climate.<YOUR_ENTITY>
-  data: {}
-  variables:
-  matin_cible: "07:00:00"
-  matin_cible_we: "10:00:00"
-  matin_fin: "08:00:00"
-  soir_cible: "17:30:00"
-  soir_fin: "21:00:00"
-
-````
+> **Tip:** [SmartHRT Card 2](#-dashboard-card-optional) can create this automation for you.
 
 ### Time Entities (User-configurable)
 

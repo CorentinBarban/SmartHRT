@@ -50,9 +50,11 @@ recoveryTime = RC_{th} \cdot ln \left( \frac {RP_{th}-\left(T_{int}^{START}-T_{e
 
 **Requirements**:
 
-- Home Assistant 2024.1 or higher
-- HACS (recommended)
-- A configured weather entity
+- Home Assistant 2026.2.0 or newer
+- HACS (recommended; called Marketplace since Home Assistant 2026.11)
+- A weather entity and a temperature sensor for each room
+
+No other card or integration is required.
 
 ---
 
@@ -82,6 +84,8 @@ The dashboard card is a separate project: **[SmartHRT Card 2](https://github.com
 
 → **[Installation, and switching from the old `smarthrt-card.js` file](docs/GUIDE.md#-dashboard-card-optional)**
 
+Prefer to build your own dashboard? [`dashboard.yaml`](dashboard.yaml) is an example to adapt. It is the only thing here that needs extra cards: [Bubble Card](https://github.com/Clooos/Bubble-Card), [Mini Graph Card](https://github.com/kalkih/mini-graph-card) and [card-mod](https://github.com/thomasloven/lovelace-card-mod).
+
 ---
 
 ## 🔧 Services
@@ -105,16 +109,6 @@ SmartHRT provides Home Assistant services to control the heating cycle manually 
 ```yaml
 service: smarthrt.stop_heating
 ```
-
-## Requirements
-
-- For the dashboard card: [SmartHRT Card 2](https://github.com/ebozonne/smartHRT-card2) (simplest option, nothing else to install)
-- Only for the example `dashboard.yaml`:
-  - [HACS](https://www.home-assistant.io/blog/2024/08/21/hacs-the-best-way-to-share-community-made-projects/#how-to-install)
-  - [Bubble-Card](https://github.com/Clooos/Bubble-Card)
-  - [Mini-Graph-Card](https://github.com/kalkih/mini-graph-card)
-  - [Apexcharts-Card](https://github.com/RomRider/apexcharts-card)
-  - [Lovelace-Card-Mod](https://github.com/thomasloven/lovelace-card-mod)
 
 ## ❓ FAQ & Support
 
