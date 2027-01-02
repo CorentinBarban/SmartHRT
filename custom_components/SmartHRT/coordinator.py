@@ -1044,6 +1044,7 @@ class SmartHRTCoordinator(DataUpdateCoordinator[SmartHRTData]):
         was_trigger_active = self._timer_manager.is_active(TimerKey.RECOVERY_START)
 
         if self.data.recovery_calc_mode:
+            self._follow_cooling()
             self.calculate_rcth_fast()
             self.calculate_recovery_time()
 
@@ -1438,6 +1439,8 @@ class SmartHRTCoordinator(DataUpdateCoordinator[SmartHRTData]):
 
     def calculate_rcth_fast(self) -> None:
         """Calcule l'évolution dynamique de RCth via le ThermalSolver."""
+        if self.data.cooling_measured:
+            return  # La pièce ne refroidit plus : la dernière valeur reste affichée
         if (
             self.data.interior_temp is None
             or self.data.exterior_temp is None
@@ -1458,13 +1461,82 @@ class SmartHRTCoordinator(DataUpdateCoordinator[SmartHRTData]):
         if result is not None:
             self.data.rcth_fast = result
 
+    def _reset_cooling_measure(self) -> None:
+        """Nouveau refroidissement : la mesure du RCth repart de la température actuelle."""
+        self.data.cooling_low_time = self.data.time_recovery_calc
+        self.data.cooling_low_temp = self.data.temp_recovery_calc
+        self.data.cooling_low_text = self.data.text_recovery_calc
+        self.data.cooling_measured = False
+
+    def _follow_cooling(self) -> None:
+        """Termine la mesure du RCth si la pièce remonte ou se stabilise (soleil, apports).
+
+        Le RCth est alors calculé jusqu'au minimum atteint. L'état reste MONITORING :
+        l'heure de relance continue d'être recalculée.
+        """
+        data = self.data
+        if (
+            data.current_state != SmartHRTState.MONITORING
+            or data.cooling_measured
+            or data.interior_temp is None
+            or data.time_recovery_calc is None
+        ):
+            return
+        now = dt_util.now()
+        if data.cooling_low_time is None:
+            self._reset_cooling_measure()
+        if data.interior_temp < data.cooling_low_temp:
+            data.cooling_low_time = now
+            data.cooling_low_temp = data.interior_temp
+            data.cooling_low_text = data.exterior_temp or 0.0
+            return
+
+        config = self._thermal_solver.config
+        rise = data.interior_temp - data.cooling_low_temp
+        flat_hours = (now.timestamp() - data.cooling_low_time.timestamp()) / 3600
+        # Marge d'arrondi : 19.2 - 19.0 vaut 0.1999…
+        if rise < config.cooling_rise - 1e-6 and (
+            flat_hours < config.cooling_plateau_hours
+        ):
+            return
+        data.cooling_measured = True
+        _LOGGER.info(
+            "%s Fin de mesure du RCth : minimum %.2f°C à %s, %.2f°C maintenant",
+            self._log_prefix(),
+            data.cooling_low_temp,
+            data.cooling_low_time.strftime("%H:%M"),
+            data.interior_temp,
+        )
+        self._learn_rcth(
+            data.cooling_low_time, data.cooling_low_temp, data.cooling_low_text
+        )
+        self._create_tracked_task(
+            self._save_learned_data(), name=f"SmartHRT {data.name} save"
+        )
+
     def calculate_rcth_at_recovery_start(self) -> None:
-        """Calcule RCth au démarrage de la relance via le ThermalSolver.
+        """Calcule RCth au démarrage de la relance, sauf si sa mesure est déjà terminée."""
+        if (
+            self.data.cooling_measured
+            or self.data.time_recovery_start is None
+            or self.data.interior_temp
+            is None  # temp_recovery_start vaut 17 °C par défaut
+        ):
+            return
+        self._learn_rcth(
+            self.data.time_recovery_start,
+            self.data.temp_recovery_start,
+            self.data.text_recovery_start,
+        )
+
+    def _learn_rcth(self, end: datetime, temp_end: float, text_end: float) -> None:
+        """Calcule et apprend RCth, du début du refroidissement à l'instant donné.
 
         Désactivé si rcth_learning_disabled est actif (sortie de secours
         DETECTING_LAG sans baisse de température détectée) pour protéger le modèle.
         """
-        if self.data.rcth_learning_disabled:
+        data = self.data
+        if data.rcth_learning_disabled:
             _LOGGER.info(
                 "%s Calcul RCth annulé: apprentissage désactivé "
                 "(sortie de secours DETECTING_LAG)",
@@ -1472,28 +1544,26 @@ class SmartHRTCoordinator(DataUpdateCoordinator[SmartHRTData]):
             )
             return
 
-        if (
-            self.data.time_recovery_start is None
-            or self.data.time_recovery_calc is None
-        ):
+        if data.time_recovery_calc is None:
             return
 
         result = self._thermal_solver.calculate_rcth_at_recovery(
-            temp_recovery_calc=self.data.temp_recovery_calc,
-            temp_recovery_start=self.data.temp_recovery_start,
-            text_recovery_calc=self.data.text_recovery_calc,
-            text_recovery_start=self.data.text_recovery_start,
-            time_recovery_calc=self.data.time_recovery_calc,
-            time_recovery_start=self.data.time_recovery_start,
+            temp_recovery_calc=data.temp_recovery_calc,
+            temp_recovery_start=temp_end,
+            text_recovery_calc=data.text_recovery_calc,
+            text_recovery_start=text_end,
+            time_recovery_calc=data.time_recovery_calc,
+            time_recovery_start=end,
         )
 
-        if result is None:
-            # Aucune mesure : ne pas réapprendre l'ancienne valeur
+        # Sans mesure ou presque, ne rien apprendre (ni réapprendre l'ancienne valeur)
+        weight = self._learning_weight("rcth", data.temp_recovery_calc - temp_end)
+        if result is None or weight <= 0:
             return
-        self.data.rcth_calculated = result
+        data.rcth_calculated = result
 
-        if self.data.recovery_adaptive_mode:
-            self._update_coefficients("rcth")
+        if data.recovery_adaptive_mode:
+            self._update_coefficients("rcth", weight)
 
     def calculate_rpth_at_recovery_end(self) -> None:
         """Calcule RPth à la fin de la relance via le ThermalSolver.
@@ -1534,14 +1604,30 @@ class SmartHRTCoordinator(DataUpdateCoordinator[SmartHRTData]):
             rcth_interpolated=rcth_interpol,
         )
 
-        if result is None:
+        weight = self._learning_weight(
+            "rpth", self.data.temp_recovery_end - self.data.temp_recovery_start
+        )
+        if result is None or weight <= 0:
             return
         self.data.rpth_calculated = result
 
         if self.data.recovery_adaptive_mode:
-            self._update_coefficients("rpth")
+            self._update_coefficients("rpth", weight)
 
-    def _update_coefficients(self, coef_type: str) -> None:
+    def _learning_weight(self, coef_type: str, delta: float) -> float:
+        """Poids de la mesure selon la variation de température observée (°C)."""
+        weight = self._thermal_solver.learning_weight(delta)
+        if weight < 1:
+            _LOGGER.info(
+                "%s [Learning Guard] %s : variation de %.2f°C → apprentissage à %d %%",
+                self._log_prefix(),
+                coef_type,
+                delta,
+                round(weight * 100),
+            )
+        return weight
+
+    def _update_coefficients(self, coef_type: str, weight: float = 1.0) -> None:
         """Met à jour les coefficients avec relaxation via le ThermalSolver (vent moyen 4h)."""
         # wind_speed_avg (m/s) → km/h
         wind_kmh = self.data.wind_speed_avg * 3.6
@@ -1555,6 +1641,7 @@ class SmartHRTCoordinator(DataUpdateCoordinator[SmartHRTData]):
                 calculated_value=self.data.rcth_calculated,
                 wind_kmh=wind_kmh,
                 relaxation_factor=self.data.relaxation_factor,
+                weight=weight,
             )
             self.data.rcth_lw = result.coef_lw
             self.data.rcth_hw = result.coef_hw
@@ -1570,6 +1657,7 @@ class SmartHRTCoordinator(DataUpdateCoordinator[SmartHRTData]):
                 calculated_value=self.data.rpth_calculated,
                 wind_kmh=wind_kmh,
                 relaxation_factor=self.data.relaxation_factor,
+                weight=weight,
             )
             self.data.rpth_lw = result.coef_lw
             self.data.rpth_hw = result.coef_hw
@@ -1596,6 +1684,8 @@ class SmartHRTCoordinator(DataUpdateCoordinator[SmartHRTData]):
             elif self.data.interior_temp > self.data.temp_recovery_calc:
                 # Température en hausse : le snapshot de référence est relevé
                 self.data.temp_recovery_calc = self.data.interior_temp
+        else:
+            self._follow_cooling()
 
         # Consigne atteinte pendant la relance
         if self.data.rp_calc_mode and self.data.interior_temp >= self.data.tsp:
@@ -1617,6 +1707,7 @@ class SmartHRTCoordinator(DataUpdateCoordinator[SmartHRTData]):
         self.data.temp_recovery_calc = self.data.interior_temp or 17.0
         self.data.text_recovery_calc = self.data.exterior_temp or 0.0
         self.data.time_recovery_calc = now
+        self._reset_cooling_measure()
 
         if not self.transition_to(SmartHRTState.MONITORING):
             self.force_state(SmartHRTState.MONITORING)
@@ -1905,6 +1996,7 @@ class SmartHRTCoordinator(DataUpdateCoordinator[SmartHRTData]):
         self.data.time_recovery_calc = dt_util.now()
         self.data.temp_recovery_calc = self.data.interior_temp or 17.0
         self.data.text_recovery_calc = self.data.exterior_temp or 0.0
+        self._reset_cooling_measure()
         self.calculate_recovery_time()
         if (
             self.data.recovery_start_hour

@@ -544,6 +544,15 @@ class ThermalSolver:
     # Apprentissage des coefficients avec relaxation et protection contre les outliers
     # ─────────────────────────────────────────────────────────────────────────
 
+    def learning_weight(self, delta: float) -> float:
+        """Poids (0 à 1) d'une mesure selon la baisse (RCth) ou la montée (RPth) observée, en °C.
+
+        Une faible variation, ou une variation dans le mauvais sens, est dominée par
+        l'incertitude de la sonde et le temps de réponse de l'émetteur.
+        """
+        none, full = self.config.learning_delta_none, self.config.learning_delta_full
+        return max(0.0, min(1.0, (delta - none) / (full - none)))
+
     def update_coefficients(
         self,
         coef_type: str,
@@ -553,12 +562,14 @@ class ThermalSolver:
         calculated_value: float,
         wind_kmh: float,
         relaxation_factor: float,
+        weight: float = 1.0,
     ) -> CoefficientUpdateResult:
         """Met à jour les coefficients lw/hw/main avec relaxation et protection outliers.
 
         Args:
             coef_type: "rcth" ou "rpth"
             wind_kmh: Vitesse du vent en km/h
+            weight: Poids de la mesure (0 à 1), voir learning_weight
         """
         wind_low = self.config.wind_low_kmh
         wind_high = self.config.wind_high_kmh
@@ -623,9 +634,12 @@ class ThermalSolver:
                     )
                     calculated_value = clamped_value
 
-        # Position relative du vent entre les bornes (centré sur 0)
-        x = (wind_kmh - wind_low) / (wind_high - wind_low) - 0.5
-        relax = relaxation_factor
+        # Position relative du vent entre les bornes (centré sur 0), bornée comme dans
+        # interpolate_for_wind : hors bornes, les polynômes changent de signe et
+        # l'un des deux coefficients s'éloignerait de la mesure
+        wind_clamped = max(wind_low, min(wind_high, wind_kmh))
+        x = (wind_clamped - wind_low) / (wind_high - wind_low) - 0.5
+        relax = relaxation_factor * weight
 
         interpol = max(coef_min, current_lw + (current_hw - current_lw) * (x + 0.5))
 

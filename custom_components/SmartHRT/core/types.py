@@ -27,6 +27,16 @@ class ThermalConfig:
     outlier_threshold_percent: float = 50.0  # Écart max autorisé en %
     outlier_mode: str = "clamp"  # "clamp" (plafonnement) ou "reject" (ignorer)
 
+    # Atténuation de l'apprentissage selon la variation de température mesurée (°C) :
+    # rien en dessous du premier seuil, relaxation entière au-delà du second
+    learning_delta_none: float = 0.2
+    learning_delta_full: float = 1.0
+
+    # Fin de mesure du refroidissement (RCth) : remontée au-dessus du minimum (°C),
+    # ou durée sans nouveau minimum (h)
+    cooling_rise: float = 0.2
+    cooling_plateau_hours: float = 3.0
+
     def __post_init__(self) -> None:
         """Valide les seuils de vent.
 

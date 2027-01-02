@@ -233,6 +233,7 @@ class TestLearningGuard:
         # Mock the thermal solver
         mock_solver = MagicMock()
         mock_solver.calculate_rpth_at_recovery.return_value = 45.0
+        mock_solver.learning_weight.return_value = 1.0
         coord._thermal_solver = mock_solver
 
         # Call calculate_rpth_at_recovery_end
@@ -269,6 +270,7 @@ class TestLearningGuard:
 
         mock_solver = MagicMock()
         mock_solver.calculate_rpth_at_recovery.return_value = 45.0
+        mock_solver.learning_weight.return_value = 1.0
         coord._thermal_solver = mock_solver
 
         coord.calculate_rpth_at_recovery_end()
