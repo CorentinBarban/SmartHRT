@@ -922,13 +922,7 @@ class SmartHRTCoordinator(DataUpdateCoordinator[SmartHRTData]):
             self._on_temperature_decrease_detected()
 
             # Après le recalcul, vérifier si on doit démarrer immédiatement (ADR-056, cas A).
-            # Le solveur borne le départ à now + 10 min au plus tôt : une heure
-            # à cette borne signifie que la relance est déjà nécessaire.
-            if (
-                self.data.recovery_duration_hours >= MIN_DURATION_THRESHOLD_HOURS
-                and self.data.recovery_start_hour is not None
-                and self.data.recovery_start_hour <= now + timedelta(minutes=11)
-            ):
+            if self._is_recovery_needed_now(now):
                 _LOGGER.info(
                     "%s Relance IMMÉDIATE (départ recalculé au plus tôt)",
                     self._log_prefix(),
@@ -946,7 +940,50 @@ class SmartHRTCoordinator(DataUpdateCoordinator[SmartHRTData]):
                 )
             return
 
+        if (
+            self.data.current_state == SmartHRTState.HEATING_ON
+            and not self._confirm_recovery_from_heating_on()
+        ):
+            return
+
         self.on_recovery_start()
+
+    def _is_recovery_needed_now(self, now: datetime) -> bool:
+        """Vrai si le dernier calcul demande une relance immédiate.
+
+        Le solveur borne le départ à now + 10 min au plus tôt : une heure à cette
+        borne signifie que la relance est déjà nécessaire.
+        """
+        return (
+            self.data.recovery_duration_hours >= MIN_DURATION_THRESHOLD_HOURS
+            and self.data.recovery_start_hour is not None
+            and self.data.recovery_start_hour <= now + timedelta(minutes=11)
+        )
+
+    def _confirm_recovery_from_heating_on(self) -> bool:
+        """Revérifie, avec la température actuelle, une relance prévue avant la coupure.
+
+        L'heure prévue (création ou redémarrage en journée) suppose que la pièce
+        refroidit, ce qui est faux si elle est chauffée. Sinon, la relance est
+        reportée à l'heure recalculée.
+        """
+        now = dt_util.now()
+        self.calculate_recovery_time()
+        if self._is_recovery_needed_now(now):
+            return True
+
+        if (
+            self.data.recovery_duration_hours >= MIN_DURATION_THRESHOLD_HOURS
+            and self.data.recovery_start_hour is not None
+        ):
+            self._schedule_recovery_start(self.data.recovery_start_hour)
+        _LOGGER.info(
+            "%s Relance pas encore nécessaire, reportée à %s",
+            self._log_prefix(),
+            self.data.recovery_start_hour,
+        )
+        self.async_set_updated_data(self.data)
+        return False
 
     @callback
     def _on_target_hour(self, _now) -> None:
