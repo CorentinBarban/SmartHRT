@@ -1,0 +1,37 @@
+id: 057
+title: "Solution exacte de la durée de relance"
+status: "Proposé"
+date: "2026-12-31"
+type: "Fonctionnel"
+context: |
+  L'itération (ADR-022, ADR-031) alterne deux calculs : la température au départ de la
+  relance, puis la durée de chauffe depuis cette température. Elle suppose une puissance
+  largement suffisante. Sinon, chaque passage amplifie l'écart au lieu de le réduire :
+  c'est le cas quand RPth est inférieur à environ 1,5 fois l'écart entre la pièce et l'extérieur.
+  Le résultat oscille alors, et le test d'arrêt peut accepter une valeur fausse.
+
+decision: |
+  Le refroidissement et la chauffe ont la même constante de temps RCth. À l'heure cible,
+  dans D heures, une relance de durée d ajoute donc exactement RPth * (1 - e^(-d/RCth))
+  à la température qu'aurait la pièce sans chauffage. On égale ce gain à ce qui manque :
+
+  $$
+  \Delta T_m = T_{sp} - T_{ext} - (T_{int} - T_{ext}) \cdot e^{-D/RC_{th}}
+  \qquad
+  d = -RC_{th} \cdot \ln\left(1 - \frac{\Delta T_m}{RP_{th}}\right)
+  $$
+
+  - ΔTm <= 0 : la pièce reste au-dessus de la consigne, pas de relance.
+  - ΔTm >= RPth : consigne hors d'atteinte, départ au plus tôt.
+
+consequences:
+  positive:
+    - Même modèle et mêmes coefficients, sans boucle ni critère de convergence.
+    - Un seul calcul, que la pièce soit au-dessus ou au-dessous de la consigne.
+  negative:
+    - Valable tant que RCth et RPth sont constants pendant le calcul, comme aujourd'hui.
+
+related_adrs:
+  - "ADR-022: Calcul itératif (remplacé)"
+  - "ADR-031: Optimisation algorithmique (critère de convergence remplacé)"
+  - "ADR-026: Extraction modèle thermique"

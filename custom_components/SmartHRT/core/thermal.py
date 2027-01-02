@@ -181,15 +181,14 @@ class ThermalSolver:
 
         Utilise les prévisions météo (température, vent), la température
         intérieure et les coefficients RCth/RPth interpolés selon le vent, avec
-        un algorithme itératif à arrêt précoce. Des gardes physiques valident
-        les entrées (températures de ThermalState en °C).
+        la solution exacte du modèle (recovery_hours). Des gardes physiques
+        valident les entrées (températures de ThermalState en °C).
         """
-        # Prévisions météo, avec repli sur la température extérieure mesurée
-        text = (
-            state.temperature_forecast_avg
-            if state.temperature_forecast_avg
-            else (state.exterior_temp or 0.0)
-        )
+        # Prévisions météo, avec repli sur la température extérieure mesurée.
+        # Une prévision de 0.0 est la valeur par défaut : absente si aucune mesure
+        # n'existe non plus, sinon 0 °C est une température comme une autre.
+        known_text = state.temperature_forecast_avg or state.exterior_temp
+        text = known_text or 0.0
         tsp = state.tsp
 
         # Prévisions de vent (km/h), avec repli sur le vent mesuré
@@ -220,7 +219,7 @@ class ThermalSolver:
         )
         validation = validate_recovery_physics(
             interior_temp=state.interior_temp,
-            exterior_temp=text if text else None,
+            exterior_temp=known_text,
             target_temp=tsp,
             rcth=rcth,
         )
@@ -282,13 +281,14 @@ class ThermalSolver:
             )
 
         if validation.result == PhysicsGuardResult.MISSING_DATA:
-            # Données manquantes : valeur par défaut sécuritaire
+            # Données manquantes : valeur par défaut sécuritaire (extérieur : 0 °C)
             self._logger.warning(
-                "%s %s - utilisation de tint=17°C par défaut",
+                "%s %s - valeur par défaut utilisée",
                 self._log_prefix,
                 validation.message,
             )
-            tint = 17.0
+            if state.interior_temp is None:
+                tint = 17.0
 
         if validation.result in (
             PhysicsGuardResult.TARGET_UNREACHABLE,
@@ -305,48 +305,25 @@ class ThermalSolver:
                 duration_hours=0.0,
             )
 
-        # Les gardes garantissent la validité mathématique. Si tint >= tsp, il faut
-        # d'abord prédire la température au moment de la relance, puis le temps de chauffe.
-        if tint >= tsp and text < tint:
-            # Refroidissement : T(t) = text + (tint - text) * e^(-t/rcth)
-            duree_relance, iterations = self._calculate_with_cooling_prediction(
-                tint=tint,
-                text=text,
-                tsp=tsp,
-                rcth=rcth,
-                rpth=rpth,
-                time_remaining=time_remaining,
-                max_duration=max_duration,
-            )
-        else:
-            # tint < tsp : durée de chauffe directe (loi de Newton avec RPth)
-            ratio = (rpth + text - tint) / (rpth + text - tsp)
-            # Borne basse pour éviter log(0) (double sécurité)
-            ratio = max(ratio, 0.001)
-            duree_relance = min(max(rcth * math.log(ratio), 0), max_duration)
-
-            # Affinage itératif avec arrêt précoce sur convergence
-            duree_relance, iterations = self._calculate_with_convergence(
-                tint=tint,
-                text=text,
-                tsp=tsp,
-                rcth=rcth,
-                rpth=rpth,
-                time_remaining=time_remaining,
-                max_duration=max_duration,
-                initial_estimate=duree_relance,
-            )
+        duree_relance = self.recovery_hours(
+            tint=tint,
+            text=text,
+            tsp=tsp,
+            rcth=rcth,
+            rpth=rpth,
+            time_remaining=time_remaining,
+            max_duration=max_duration,
+        )
 
         recovery_start_hour = target_dt - timedelta(seconds=int(duree_relance * 3600))
 
         self._logger.debug(
             "%s [TC-PRED] Recovery result: "
-            "duration_hours=%.2f, start_time=%s, iterations=%d, "
+            "duration_hours=%.2f, start_time=%s, "
             "tint=%.2f°C, text=%.2f°C, tsp=%.2f°C, rcth=%.2f",
             self._log_prefix,
             duree_relance,
             recovery_start_hour.strftime("%H:%M"),
-            iterations,
             tint,
             text,
             tsp,
@@ -358,8 +335,9 @@ class ThermalSolver:
             duration_hours=duree_relance,
         )
 
-    def _calculate_with_convergence(
-        self,
+    @staticmethod
+    def recovery_hours(
+        *,
         tint: float,
         text: float,
         tsp: float,
@@ -367,177 +345,21 @@ class ThermalSolver:
         rpth: float,
         time_remaining: float,
         max_duration: float,
-        initial_estimate: float,
-    ) -> tuple[float, int]:
-        """Affine la durée de relance jusqu'à convergence.
+    ) -> float:
+        """Plus courte relance (h) qui atteint tsp à l'heure cible, solution exacte.
 
-        rcth > 0 est garanti par la validation amont ; les gardes internes
-        couvrent les cas limites numériques. time_remaining et max_duration en
-        heures. Retourne (durée en heures, nombre d'itérations).
+        La pièce refroidit puis chauffe avec la même constante de temps. À l'heure
+        cible, une relance de durée d ajoute donc rpth * (1 - e^(-d/rcth)) à la
+        température sans chauffage : on égale ce gain à ce qu'il manquerait.
         """
-        duree_relance = initial_estimate
-        prev_estimate = float("inf")
-        converged = False
-        iterations = 0
-
-        for iteration in range(self.config.max_iterations):
-            iterations = iteration + 1
-
-            exponent = (time_remaining - duree_relance) / rcth
-            # Borne contre l'overflow de exp
-            exponent = max(-100, min(100, exponent))
-
-            # Température intérieure estimée au démarrage de la relance
-            exp_factor = math.exp(exponent)
-            tint_start = text + (tint - text) / exp_factor
-
-            # Garde contre la division par zéro
-            denominator = rpth + text - tsp
-            if abs(denominator) < 0.001:
-                self._logger.debug(
-                    "%s Dénominateur proche de zéro (%f), arrêt itération %d",
-                    self._log_prefix,
-                    denominator,
-                    iteration + 1,
-                )
-                break
-
-            ratio = (rpth + text - tint_start) / denominator
-
-            # Garde contre le log d'une valeur non positive
-            if ratio <= 0.001:
-                self._logger.debug(
-                    "%s Ratio non valide (%.4f), arrêt itération %d",
-                    self._log_prefix,
-                    ratio,
-                    iteration + 1,
-                )
-                break
-
-            # Moyenne pondérée pour éviter les oscillations
-            new_estimate = min(
-                (duree_relance + 2 * max(rcth * math.log(ratio), 0)) / 3,
-                max_duration,
-            )
-
-            if abs(new_estimate - prev_estimate) < self.config.convergence_threshold:
-                self._logger.debug(
-                    "%s Convergence atteinte en %d itérations (delta=%.4f h)",
-                    self._log_prefix,
-                    iteration + 1,
-                    abs(new_estimate - prev_estimate),
-                )
-                converged = True
-                duree_relance = new_estimate
-                break
-
-            prev_estimate = duree_relance
-            duree_relance = new_estimate
-
-        if not converged:
-            self._logger.warning(
-                "%s Max itérations (%d) atteint sans convergence (threshold=%.3f h)",
-                self._log_prefix,
-                self.config.max_iterations,
-                self.config.convergence_threshold,
-            )
-
-        return duree_relance, iterations
-
-    def _calculate_with_cooling_prediction(
-        self,
-        tint: float,
-        text: float,
-        tsp: float,
-        rcth: float,
-        rpth: float,
-        time_remaining: float,
-        max_duration: float,
-    ) -> tuple[float, int]:
-        """Calcule la durée de relance quand tint >= tsp et que le chauffage est coupé.
-
-        La température va baisser ; on itère jusqu'à convergence :
-        1. durée de relance initiale
-        2. T_start = text + (tint - text) * e^(-(time_remaining - duree)/rcth)
-        3. durée de chauffe de T_start à TSP
-
-        Retourne (durée en heures, nombre d'itérations).
-        """
-        # Estimation initiale : temps pour remonter de text à tsp
-        # (cas le plus pessimiste où on aurait refroidi jusqu'à text)
-        ratio_init = (rpth + text - text) / (rpth + text - tsp) if rpth > 0 else 1.0
-        ratio_init = max(ratio_init, 0.001)
-        duree_relance = min(max(rcth * math.log(ratio_init), 0.1), max_duration)
-
-        prev_estimate = float("inf")
-        iterations = 0
-        # Défini avant la boucle : un break dès la 1ère itération (cooling_time <= 0)
-        # laisserait sinon tint_at_start indéfini pour le log final. Valeur par
-        # défaut tint : aucun refroidissement si pas le temps de refroidir.
-        tint_at_start = tint
-
-        for iteration in range(self.config.max_iterations):
-            iterations = iteration + 1
-
-            cooling_time = time_remaining - duree_relance
-            if cooling_time <= 0:
-                # Pas assez de temps pour refroidir, démarrage immédiat
-                duree_relance = time_remaining
-                break
-
-            # T(t) = text + (tint - text) * e^(-t/rcth)
-            exponent = -cooling_time / rcth
-            exponent = max(-100, min(100, exponent))  # Borne contre l'overflow
-            tint_at_start = text + (tint - text) * math.exp(exponent)
-
-            self._logger.debug(
-                "%s Cooling prediction iter %d: cooling_time=%.2fh, tint_at_start=%.1f°C",
-                self._log_prefix,
-                iterations,
-                cooling_time,
-                tint_at_start,
-            )
-
-            if tint_at_start >= tsp:
-                # La température ne baissera pas assez : pas de relance avant target_hour
-                duree_relance = 0.0
-                break
-
-            denominator = rpth + text - tsp
-            if abs(denominator) < 0.001:
-                break
-
-            ratio = (rpth + text - tint_at_start) / denominator
-            if ratio <= 0.001:
-                break
-
-            new_estimate = min(max(rcth * math.log(ratio), 0), max_duration)
-
-            # Moyenne pondérée pour éviter les oscillations
-            new_estimate = (duree_relance + 2 * new_estimate) / 3
-
-            if abs(new_estimate - prev_estimate) < self.config.convergence_threshold:
-                self._logger.debug(
-                    "%s Cooling prediction convergence en %d itérations",
-                    self._log_prefix,
-                    iterations,
-                )
-                duree_relance = new_estimate
-                break
-
-            prev_estimate = duree_relance
-            duree_relance = new_estimate
-
-        self._logger.debug(
-            "%s Cooling prediction: durée=%.2fh après %d itérations (tint=%.1f → %.1f°C)",
-            self._log_prefix,
-            duree_relance,
-            iterations,
-            tint,
-            tint_at_start,
-        )
-
-        return duree_relance, iterations
+        without_heating = text + (tint - text) * math.exp(-time_remaining / rcth)
+        missing = tsp - without_heating
+        if missing <= 0:
+            return 0.0
+        if missing >= rpth:
+            # Consigne hors d'atteinte : départ au plus tôt
+            return max_duration
+        return min(-rcth * math.log1p(-missing / rpth), max_duration)
 
     def calculate_recovery_update_time(
         self,

@@ -714,38 +714,6 @@ class TestEdgeCasesFromLogs:
         # Environ 1h35 de chauffage prévu
         assert duration_expected == pytest.approx(1.59, rel=0.01)
 
-    def test_scenario_iterations_convergence(self, solver):
-        """Scénario: Vérification du nombre d'itérations pour convergence.
-
-        Les logs montrent généralement 4-6 itérations:
-        - iterations=5 pour la plupart des cas standards
-        - iterations=6 pour les cas avec cooling prediction
-        - iterations=4 quand la solution est proche
-        """
-        state = ThermalState(
-            interior_temp=17.0,
-            exterior_temp=5.0,
-            tsp=19.0,
-            target_hour=dt_time(10, 0, 0),
-            temperature_forecast_avg=5.0,
-        )
-        coefficients = ThermalCoefficients(
-            rcth=24.0,
-            rpth=60.0,
-            rcth_lw=24.0,
-            rcth_hw=24.0,
-            rpth_lw=60.0,
-            rpth_hw=60.0,
-        )
-        now = datetime(2026, 3, 1, 4, 0, 0)
-
-        result = solver.calculate_recovery_duration(state, coefficients, now)
-
-        # Résultat valide trouvé
-        assert result.duration_hours > 0
-        # Le nombre d'itérations est implicite dans le résultat
-        # (on ne peut pas le vérifier directement sans accès aux logs de debug)
-
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # SCENARIO 9: Validation croisée des valeurs extraites
